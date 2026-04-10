@@ -174,212 +174,349 @@ PORT=3000
 classDiagram
     direction TB
 
+    %% ═══════════════════════════════════════════════
+    %% ENUMERATIONS
+    %% ═══════════════════════════════════════════════
+
+    class Role {
+        <<enumeration>>
+        FREE
+        PREMIUM
+        ADMIN
+    }
+
+    class ResourceType {
+        <<enumeration>>
+        BOOK
+        COURSE
+    }
+
+    class BorrowStatus {
+        <<enumeration>>
+        ACTIVE
+        RETURNED
+        OVERDUE
+    }
+
+    class EnrollmentStatus {
+        <<enumeration>>
+        ACTIVE
+        COMPLETED
+        DROPPED
+    }
+
+    class LearningDifficulty {
+        <<enumeration>>
+        BEGINNER
+        INTERMEDIATE
+        ADVANCED
+    }
+
+    class UserLearningPathStatus {
+        <<enumeration>>
+        ACTIVE
+        COMPLETED
+        ABANDONED
+    }
+
+    %% ═══════════════════════════════════════════════
+    %% INTERFACES
+    %% ═══════════════════════════════════════════════
+
+    class IResourceAccess {
+        <<interface>>
+        +getById(id, userId) Resource
+        +getAll(params, userId) ResourceList
+    }
+
+    %% ═══════════════════════════════════════════════
+    %% DOMAIN — CORE ENTITIES
+    %% ═══════════════════════════════════════════════
+
     class User {
+        <<entity>>
         +String id
         +String username
         +String email
-        +String passwordHash
+        -String passwordHash
         +Role role
         +DateTime createdAt
+        +hasRole(role: Role) Boolean
     }
 
     class Resource {
+        <<abstract>>
         +String id
         +String title
         +String description
         +ResourceType type
         +String category
-        +Json tags
+        +String[] tags
         +Boolean isPremium
         +DateTime createdAt
         +DateTime updatedAt
+        +getDisplayInfo() ResourceDisplayInfo
     }
 
     class Book {
-        +String id
+        <<entity>>
         +String author
         +String isbn
         +Int availableCopies
         +Int totalCopies
         +isAvailable() Boolean
+        +getRemainingCopies() Int
     }
 
     class Course {
-        +String id
+        <<entity>>
         +String instructor
         +Int durationHours
-        +Json modules
+        +CourseModule[] modules
         +getTotalModules() Int
+        +getModuleById(id: String) CourseModule
     }
 
     class BorrowRecord {
+        <<entity>>
         +String id
-        +String userId
-        +String bookId
         +DateTime borrowedAt
         +DateTime dueDate
         +DateTime returnedAt
         +BorrowStatus status
+        +isOverdue() Boolean
+        +getDaysRemaining() Int
     }
 
     class Enrollment {
+        <<entity>>
         +String id
-        +String userId
-        +String courseId
         +DateTime enrolledAt
         +Int progressPercent
         +DateTime completedAt
         +EnrollmentStatus status
+        +isCompleted() Boolean
+        +updateProgress(pct: Int) void
     }
 
     class CourseModuleProgress {
+        <<entity>>
         +String id
-        +String enrollmentId
         +String moduleId
         +Int moduleIndex
         +String title
         +Boolean completed
         +DateTime completedAt
+        +markComplete() void
     }
 
     class LearningPath {
+        <<entity>>
         +String id
         +String title
         +String description
         +String slug
         +LearningDifficulty difficulty
         +Int estimatedHours
-        +Json tags
+        +String[] tags
         +Boolean isPremium
+        +getTotalItems() Int
     }
 
     class LearningPathItem {
+        <<entity>>
         +String id
-        +String learningPathId
-        +String resourceId
         +Int position
         +String notes
     }
 
     class UserLearningPath {
+        <<entity>>
         +String id
-        +String userId
-        +String learningPathId
         +DateTime startedAt
         +DateTime completedAt
         +UserLearningPathStatus status
         +Int progressPercent
-        +Json completedItemIds
+        +String[] completedItemIds
+        +markItemComplete(itemId: String) void
+        +calculateProgress() Int
     }
+
+    %% ═══════════════════════════════════════════════
+    %% DESIGN PATTERNS
+    %% ═══════════════════════════════════════════════
 
     class BaseWorkflow~TInput TOutput~ {
         <<abstract>>
         +run(input: TInput) TOutput
-        #validate(input: TInput) void
-        #execute(input: TInput) TOutput
+        #validate(input: TInput) void*
+        #execute(input: TInput) TOutput*
         #postProcess(input, result) void
     }
 
     class BorrowWorkflow {
-        #validate(input) void
-        #execute(input) BorrowRecord
+        <<Template Method>>
+        #validate(input: BorrowInput) void
+        #execute(input: BorrowInput) BorrowRecord
         #postProcess(input, result) void
     }
 
     class ReturnWorkflow {
-        #validate(input) void
-        #execute(input) BorrowRecord
+        <<Template Method>>
+        #validate(input: BorrowInput) void
+        #execute(input: BorrowInput) BorrowRecord
         #postProcess(input, result) void
     }
 
     class EnrollWorkflow {
-        #validate(input) void
-        #execute(input) Enrollment
+        <<Template Method>>
+        #validate(input: EnrollInput) void
+        #execute(input: EnrollInput) Enrollment
         #postProcess(input, result) void
     }
 
-    class ResourceAccessProxy {
-        -RealResourceService real
-        +getById(id, userId) Resource
-        +getAll(params, userId) ResourceList
-        -checkPremiumAccess(userId) void
-        -getUserRole(userId) String
+    class RealResourceService {
+        <<service>>
+        +getById(id: String) Resource
+        +getAll(params: SearchParams) ResourceList
     }
 
-    %% Inheritance
+    class ResourceAccessProxy {
+        <<Proxy>>
+        -real: RealResourceService
+        +getById(id, userId) Resource
+        +getAll(params, userId) ResourceList
+        -checkPremiumAccess(userId: String) void
+        -getUserRole(userId: String) Role
+    }
+
+    %% ═══════════════════════════════════════════════
+    %% INHERITANCE
+    %% ═══════════════════════════════════════════════
+
     Resource <|-- Book : extends
     Resource <|-- Course : extends
+
     BaseWorkflow <|-- BorrowWorkflow : extends
     BaseWorkflow <|-- ReturnWorkflow : extends
     BaseWorkflow <|-- EnrollWorkflow : extends
 
-    %% Associations
-    User "1" --> "0..*" BorrowRecord : has
-    User "1" --> "0..*" Enrollment : has
-    User "1" --> "0..*" UserLearningPath : has
+    IResourceAccess <|.. RealResourceService : implements
+    IResourceAccess <|.. ResourceAccessProxy : implements
 
-    Book "1" --> "0..*" BorrowRecord : referenced in
-    Course "1" --> "0..*" Enrollment : referenced in
-    Enrollment "1" --> "0..*" CourseModuleProgress : tracks
+    %% ═══════════════════════════════════════════════
+    %% COMPOSITION — child cannot exist without parent
+    %% ═══════════════════════════════════════════════
 
-    LearningPath "1" --> "0..*" LearningPathItem : contains
-    LearningPath "1" --> "0..*" UserLearningPath : enrolled via
-    Resource "1" --> "0..*" LearningPathItem : included in
+    User "1" *-- "0..3" BorrowRecord : owns
+    User "1" *-- "0..*" Enrollment : owns
+    User "1" *-- "0..*" UserLearningPath : owns
 
-    ResourceAccessProxy ..> Resource : proxies
+    Enrollment "1" *-- "0..*" CourseModuleProgress : composed of
+
+    LearningPath "1" *-- "1..*" LearningPathItem : composed of
+
+    %% ═══════════════════════════════════════════════
+    %% AGGREGATION — child can exist independently
+    %% ═══════════════════════════════════════════════
+
+    Book "1" o-- "0..*" BorrowRecord : aggregates
+    Course "1" o-- "0..*" Enrollment : aggregates
+    Resource "1" o-- "0..*" LearningPathItem : aggregates
+
+    LearningPath "1" o-- "0..*" UserLearningPath : aggregates
+
+    %% ═══════════════════════════════════════════════
+    %% DEPENDENCY
+    %% ═══════════════════════════════════════════════
+
+    ResourceAccessProxy ..> RealResourceService : delegates to
+    BorrowWorkflow ..> BorrowRecord : creates
+    ReturnWorkflow ..> BorrowRecord : updates
+    EnrollWorkflow ..> Enrollment : creates
+
+    %% ═══════════════════════════════════════════════
+    %% ENUM USAGE
+    %% ═══════════════════════════════════════════════
+
+    User ..> Role : uses
+    Resource ..> ResourceType : uses
+    BorrowRecord ..> BorrowStatus : uses
+    Enrollment ..> EnrollmentStatus : uses
+    LearningPath ..> LearningDifficulty : uses
+    UserLearningPath ..> UserLearningPathStatus : uses
 ```
 
 ## Use Case Diagram
 
 ```mermaid
-graph TB
-    subgraph Actors
-        Guest(["👤 Guest"])
-        FreeUser(["👤 Free User"])
-        PremiumUser(["👤 Premium User"])
-        Admin(["👤 Admin"])
+graph LR
+    %% ── Actors ──────────────────────────────────────────────
+    Guest(["👤 Guest"])
+    FreeUser(["👤 Free User"])
+    PremiumUser(["👤 Premium User"])
+    Admin(["👤 Admin"])
+
+    %% ── Actor Generalisation (inheritance) ──────────────────
+    Guest        -. "generalises" .-> FreeUser
+    FreeUser     -. "generalises" .-> PremiumUser
+    PremiumUser  -. "generalises" .-> Admin
+
+    %% ══════════════════════════════════════════════════════════
+    subgraph SYSTEM ["LearnVault System"]
+
+        %% ── Authentication ───────────────────────────────────
+        subgraph AUTH ["Authentication"]
+            UC1(["Register"])
+            UC2(["Login / Email & Password"])
+            UC3(["Login / Google OAuth"])
+            UC4(["Logout"])
+            UC_JWT(["Validate JWT Token"])
+        end
+
+        %% ── Books ────────────────────────────────────────────
+        subgraph BOOKS ["Book Management"]
+            UC5(["Browse & Search Books"])
+            UC6(["View Book Details"])
+            UC7(["Borrow Book"])
+            UC8(["Return Book"])
+            UC9(["View Active Borrows"])
+            UC10(["View Borrow History"])
+            UC11(["Access Premium Book"])
+            UC_OVER(["Auto-detect Overdue"])
+        end
+
+        %% ── Courses ──────────────────────────────────────────
+        subgraph COURSES ["Course Management"]
+            UC12(["Browse Courses"])
+            UC13(["Enroll in Course"])
+            UC14(["Update Course Progress"])
+            UC15(["Complete Course Module"])
+            UC16(["View My Enrollments"])
+            UC17(["Access Premium Course"])
+            UC_COMP(["Auto-complete Enrollment"])
+        end
+
+        %% ── Learning Paths ───────────────────────────────────
+        subgraph LP ["Learning Paths"]
+            UC18(["Browse Learning Paths"])
+            UC19(["View Learning Path Details"])
+            UC20(["Start Learning Path"])
+            UC21(["Mark Path Item Complete"])
+            UC22(["View My Learning Paths"])
+            UC23(["Access Premium Learning Path"])
+        end
+
+        %% ── Recommendations ──────────────────────────────────
+        subgraph REC ["Recommendations"]
+            UC24(["Get Personalised Recommendations"])
+            UC_SIG(["Compute Interest Signals"])
+        end
+
     end
 
-    subgraph Authentication
-        UC1["Register"]
-        UC2["Login with Email & Password"]
-        UC3["Login with Google OAuth"]
-        UC4["Logout"]
-    end
-
-    subgraph Books
-        UC5["Browse & Search Books"]
-        UC6["View Book Details"]
-        UC7["Borrow Book"]
-        UC8["Return Book"]
-        UC9["View Active Borrows"]
-        UC10["View Borrow History"]
-        UC11["Borrow Premium Book"]
-    end
-
-    subgraph Courses
-        UC12["Browse Courses"]
-        UC13["Enroll in Course"]
-        UC14["Update Course Progress"]
-        UC15["Complete Course Module"]
-        UC16["View My Enrollments"]
-        UC17["Enroll in Premium Course"]
-    end
-
-    subgraph "Learning Paths"
-        UC18["Browse Learning Paths"]
-        UC19["View Learning Path Details"]
-        UC20["Start Learning Path"]
-        UC21["Mark Path Item Complete"]
-        UC22["View My Learning Paths"]
-        UC23["Access Premium Learning Path"]
-    end
-
-    subgraph Recommendations
-        UC24["Get Personalized Recommendations"]
-    end
-
-    %% Guest access
+    %% ══════════════════════════════════════════════════════════
+    %% Guest associations
     Guest --> UC1
     Guest --> UC2
     Guest --> UC3
@@ -389,75 +526,51 @@ graph TB
     Guest --> UC18
     Guest --> UC19
 
-    %% Free User inherits Guest + more
+    %% Free User associations (logged-in, free tier)
     FreeUser --> UC4
-    FreeUser --> UC5
-    FreeUser --> UC6
     FreeUser --> UC7
     FreeUser --> UC8
     FreeUser --> UC9
     FreeUser --> UC10
-    FreeUser --> UC12
     FreeUser --> UC13
     FreeUser --> UC14
     FreeUser --> UC15
     FreeUser --> UC16
-    FreeUser --> UC18
-    FreeUser --> UC19
     FreeUser --> UC20
     FreeUser --> UC21
     FreeUser --> UC22
     FreeUser --> UC24
 
-    %% Premium User inherits Free User + premium access
+    %% Premium User — unlocks premium-gated use cases
     PremiumUser --> UC11
     PremiumUser --> UC17
     PremiumUser --> UC23
-    PremiumUser --> UC4
-    PremiumUser --> UC5
-    PremiumUser --> UC6
-    PremiumUser --> UC7
-    PremiumUser --> UC8
-    PremiumUser --> UC9
-    PremiumUser --> UC10
-    PremiumUser --> UC12
-    PremiumUser --> UC13
-    PremiumUser --> UC14
-    PremiumUser --> UC15
-    PremiumUser --> UC16
-    PremiumUser --> UC18
-    PremiumUser --> UC19
-    PremiumUser --> UC20
-    PremiumUser --> UC21
-    PremiumUser --> UC22
-    PremiumUser --> UC24
 
-    %% Admin inherits all
+    %% Admin — same functional access as Premium
     Admin --> UC11
     Admin --> UC17
     Admin --> UC23
-    Admin --> UC4
-    Admin --> UC5
-    Admin --> UC6
-    Admin --> UC7
-    Admin --> UC8
-    Admin --> UC9
-    Admin --> UC10
-    Admin --> UC12
-    Admin --> UC13
-    Admin --> UC14
-    Admin --> UC15
-    Admin --> UC16
-    Admin --> UC18
-    Admin --> UC19
-    Admin --> UC20
-    Admin --> UC21
-    Admin --> UC22
-    Admin --> UC24
 
-    %% Business rule notes
-    UC7 -. "max 3 concurrent" .-> UC7
-    UC11 -. "requires PREMIUM role" .-> UC11
-    UC17 -. "requires PREMIUM role" .-> UC17
-    UC23 -. "requires PREMIUM role" .-> UC23
+    %% ══════════════════════════════════════════════════════════
+    %% <<include>> — mandatory sub-steps always executed
+    UC7  -- "<<include>>" --> UC_JWT
+    UC8  -- "<<include>>" --> UC_JWT
+    UC9  -- "<<include>>" --> UC_JWT
+    UC10 -- "<<include>>" --> UC_JWT
+    UC13 -- "<<include>>" --> UC_JWT
+    UC14 -- "<<include>>" --> UC_JWT
+    UC15 -- "<<include>>" --> UC_JWT
+    UC16 -- "<<include>>" --> UC_JWT
+    UC20 -- "<<include>>" --> UC_JWT
+    UC21 -- "<<include>>" --> UC_JWT
+    UC22 -- "<<include>>" --> UC_JWT
+    UC24 -- "<<include>>" --> UC_JWT
+    UC24 -- "<<include>>" --> UC_SIG
+
+    %% <<extend>> — optional behaviour triggered under a condition
+    UC7  -- "<<extend>>\n[copies available = 0]" --> UC_OVER
+    UC10 -- "<<extend>>\n[dueDate passed]"        --> UC_OVER
+    UC14 -- "<<extend>>\n[progress = 100%]"       --> UC_COMP
+    UC15 -- "<<extend>>\n[all modules done]"      --> UC_COMP
+    UC11 -- "<<extend>>\n[role = FREE]"           --> UC17
 ```
